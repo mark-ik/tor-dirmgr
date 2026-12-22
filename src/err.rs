@@ -27,9 +27,9 @@ pub enum Error {
     /// able to read.
     #[error("Corrupt cache: {0}")]
     CacheCorruption(&'static str),
-    /// rusqlite gave us an error.
-    #[error("Error from sqlite database")]
-    SqliteError(#[source] Arc<rusqlite::Error>),
+    /// redb gave us an error.
+    #[error("Error from cache database")]
+    RedbError(#[source] Arc<redb::Error>),
     /// Error while creating a read-only store.
     #[error("Failed to create read-only store")]
     ReadOnlyStorage(#[from] ReadOnlyStorageError),
@@ -251,7 +251,7 @@ impl Error {
             | Error::CacheCorruption(_)
             | Error::CachePermissions(_)
             | Error::CacheAccess(_)
-            | Error::SqliteError(_)
+            | Error::RedbError(_)
             | Error::ReadOnlyStorage(_)
             | Error::UnrecognizedSchema { .. }
             | Error::DirectoryNotPresent
@@ -295,7 +295,7 @@ impl Error {
             | Error::NetDirOlder
             | Error::NoDownloadSupport
             | Error::CacheCorruption(_)
-            | Error::SqliteError(_)
+            | Error::RedbError(_)
             | Error::ReadOnlyStorage(_)
             | Error::UnrecognizedSchema { .. }
             | Error::DirectoryNotPresent
@@ -364,7 +364,7 @@ impl Error {
             Error::NoDownloadSupport
             | Error::OfflineMode
             | Error::CacheCorruption(_)
-            | Error::SqliteError(_)
+            | Error::RedbError(_)
             | Error::ReadOnlyStorage(_)
             | Error::UnrecognizedSchema { .. }
             | Error::ManagerDropped
@@ -384,19 +384,23 @@ impl Error {
     }
 }
 
-impl From<rusqlite::Error> for Error {
-    fn from(err: rusqlite::Error) -> Self {
-        use ErrorKind as EK;
-        let kind = sqlite_error_kind(&err);
-        match kind {
-            EK::Internal | EK::BadApiUsage => {
-                // TODO: should this be a .is_bug() on EK ?
-                tor_error::Bug::from_error(kind, err, "sqlite detected bug").into()
-            }
-            _ => Self::SqliteError(Arc::new(err)),
-        }
+impl From<redb::Error> for Error {
+    fn from(err: redb::Error) -> Self {
+        Self::RedbError(Arc::new(err))
     }
 }
+
+/// Convert each of redb's per-operation errors by way of [`redb::Error`].
+macro_rules! from_redb_error {
+    { $($t:ident),* $(,)? } => { $(
+        impl From<redb::$t> for Error {
+            fn from(err: redb::$t) -> Self {
+                redb::Error::from(err).into()
+            }
+        }
+    )* }
+}
+from_redb_error! { DatabaseError, TransactionError, TableError, StorageError, CommitError }
 
 impl HasKind for Error {
     fn kind(&self) -> ErrorKind {
@@ -409,7 +413,7 @@ impl HasKind for Error {
             E::CacheCorruption(_) => EK::CacheCorrupted,
             E::CachePermissions(e) => e.cache_error_kind(),
             E::CacheAccess(e) => e.cache_error_kind(),
-            E::SqliteError(e) => sqlite_error_kind(e),
+            E::RedbError(e) => redb_error_kind(e),
             E::ReadOnlyStorage(_) => EK::LocalResourceAlreadyInUse,
             E::UnrecognizedSchema { .. } => EK::CacheCorrupted,
             E::BadJsonInCache(_) => EK::CacheCorrupted,
@@ -443,43 +447,19 @@ impl HasKind for Error {
     }
 }
 
-/// Convert a sqlite error code into a real ErrorKind.
-fn sqlite_error_kind(e: &rusqlite::Error) -> ErrorKind {
+/// Convert a redb error into a real ErrorKind.
+fn redb_error_kind(e: &redb::Error) -> ErrorKind {
     use ErrorKind as EK;
-    use rusqlite::ErrorCode as RE;
+    use redb::Error as RE;
 
     match e {
-        rusqlite::Error::SqliteFailure(code, _) => match code.code {
-            RE::DatabaseCorrupt => EK::CacheCorrupted,
-            RE::SchemaChanged
-            | RE::TooBig
-            | RE::ConstraintViolation
-            | RE::TypeMismatch
-            | RE::ApiMisuse
-            | RE::NoLargeFileSupport
-            | RE::ParameterOutOfRange
-            | RE::OperationInterrupted
-            | RE::ReadOnly
-            | RE::OperationAborted
-            | RE::DatabaseBusy
-            | RE::DatabaseLocked
-            | RE::OutOfMemory
-            | RE::InternalMalfunction => EK::Internal,
-
-            RE::FileLockingProtocolFailed
-            | RE::AuthorizationForStatementDenied
-            | RE::NotFound
-            | RE::DiskFull
-            | RE::CannotOpen
-            | RE::SystemIoFailure
-            | RE::PermissionDenied => EK::CacheAccessFailed,
-            RE::NotADatabase => EK::InvalidConfig,
-            _ => EK::Internal,
-        },
-
-        // TODO: Some of the other sqlite error types can sometimes represent
-        // possible database corruption (like UTF8Error.)  But I haven't
-        // found a way to distinguish when.
+        RE::Corrupted(_)
+        | RE::UpgradeRequired(_)
+        | RE::TableTypeMismatch { .. }
+        | RE::TypeDefinitionChanged { .. }
+        | RE::TableDoesNotExist(_) => EK::CacheCorrupted,
+        RE::Io(_) | RE::PreviousIo | RE::DatabaseClosed => EK::CacheAccessFailed,
+        RE::DatabaseAlreadyOpen => EK::LocalResourceAlreadyInUse,
         _ => EK::Internal,
     }
 }

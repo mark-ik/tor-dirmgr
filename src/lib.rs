@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Storage manager used by [`DirMgr`] and
 /// [`BridgeDescMgr`](bridgedesc::BridgeDescMgr)
 ///
-/// Internally, this wraps up a sqlite database.
+/// Internally, this wraps up a redb database.
 ///
 /// This is a handle, which is cheap to clone; clones share state.
 #[derive(Clone)]
@@ -275,9 +275,9 @@ pub struct DirMgr<R: Runtime> {
     /// Configuration information: where to find directories, how to
     /// validate them, and so on.
     config: tor_config::MutCfg<DirMgrConfig>,
-    /// Handle to our sqlite cache.
+    /// Handle to our cache.
     // TODO(nickm): I'd like to use an rwlock, but that's not feasible, since
-    // rusqlite::Connection isn't Sync.
+    // the Store methods that write take &mut self.
     // TODO is needed?
     store: Arc<Mutex<DynStore>>,
     /// Our latest sufficiently bootstrapped directory, if we have one.

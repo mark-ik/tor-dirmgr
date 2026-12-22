@@ -36,14 +36,14 @@ use web_time_compat::SystemTime;
 //
 // LIMITATION: We may cause lock contention.
 
-/// An implementation of [`DirBackendPlugin`] based on a [`DirMgr`]'s sqlite database.
+/// An implementation of [`DirBackendPlugin`] based on a [`DirMgr`]'s database.
 ///
 /// [`DirMgr`]: crate::DirMgr
 #[derive(Clone)]
 pub struct DirPlugin {
     /// The underlying storage.
     ///
-    /// Typically this uses an underlying sqlite database.
+    /// Typically this uses an underlying database.
     pub(crate) store: Arc<Mutex<DynStore>>,
 }
 

@@ -1,6 +1,6 @@
 //! Methods for storing and loading directory information from disk.
 //!
-//! We have code implemented for a flexible storage format based on sqlite.
+//! We have code implemented for a flexible storage format based on redb.
 
 // (There was once a read-only format based on the C tor implementation's
 // storage: Search the git history for tor-dirmgr/src/storage/legacy.rs
@@ -26,9 +26,9 @@ use std::str::Utf8Error;
 use std::time::SystemTime;
 use time::Duration;
 
-pub(crate) mod sqlite;
+pub(crate) mod redb;
 
-pub(crate) use sqlite::SqliteStore;
+pub(crate) use self::redb::RedbStore;
 
 /// Convenient Sized & dynamic [`Store`]
 pub(crate) type DynStore = Box<dyn Store>;

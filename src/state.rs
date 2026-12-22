@@ -1401,7 +1401,7 @@ mod test {
     fn temp_store() -> (TempDir, Mutex<DynStore>) {
         let tempdir = TempDir::new().unwrap();
 
-        let store = crate::storage::SqliteStore::from_path_and_mistrust(
+        let store = crate::storage::RedbStore::from_path_and_mistrust(
             tempdir.path(),
             &fs_mistrust::Mistrust::new_dangerously_trust_everyone(),
             false,

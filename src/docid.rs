@@ -114,7 +114,7 @@ pub enum CacheUsage {
 
 impl CacheUsage {
     /// Turn this CacheUsage into a pending field for use with
-    /// SqliteStorage.
+    /// RedbStore.
     pub(crate) fn pending_requirement(&self) -> Option<bool> {
         match self {
             CacheUsage::CacheOnly => Some(false),

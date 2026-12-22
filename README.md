@@ -34,7 +34,7 @@ keeping a cache of it on disk.
 
 ### Non-additive features
 
-* `static` -- Try to link with a static copy of sqlite3.
+* `static` -- Has no effect: the cache database is pure Rust.
 
 ### Experimental and unstable features
 

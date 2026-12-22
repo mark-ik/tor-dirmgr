@@ -33,6 +33,8 @@ use tor_rtmock::MockRuntime;
 use tor_rtmock::simple_time::SimpleMockTimeProvider;
 
 use super::*;
+use crate::storage::redb::BRIDGEDESCS;
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
 
 const EXAMPLE_DESCRIPTOR: &str = include_str!("../../testdata/routerdesc1.txt");
 const EXAMPLE_PORT: u16 = 9001;
@@ -131,7 +133,7 @@ impl Mock {
     }
 }
 
-fn setup(runtime: MockRuntime) -> (TempDir, Bdm, R, M, BridgeKey, rusqlite::Connection) {
+fn setup(runtime: MockRuntime) -> (TempDir, Bdm, R, M, BridgeKey, Arc<redb::Database>) {
     let sleep = runtime.mock_sleep().clone();
     sleep.jump_wallclock(example_wallclock());
 
@@ -145,11 +147,9 @@ fn setup(runtime: MockRuntime) -> (TempDir, Bdm, R, M, BridgeKey, rusqlite::Conn
 
     let mock = Mock { sleep, mstate };
 
-    let (db_tmp_dir, store) = crate::storage::sqlite::test::new_empty().unwrap();
+    let (db_tmp_dir, store) = crate::storage::redb::test::new_empty().unwrap();
+    let db = store.database();
     let store = Arc::new(Mutex::new(Box::new(store) as _));
-
-    let sql_path = db_tmp_dir.path().join("db.sql");
-    let conn = rusqlite::Connection::open(sql_path).unwrap();
 
     let bdm = BridgeDescMgr::<R, M>::new_internal(
         runtime.clone(),
@@ -165,7 +165,7 @@ fn setup(runtime: MockRuntime) -> (TempDir, Bdm, R, M, BridgeKey, rusqlite::Conn
         .parse()
         .unwrap();
 
-    (db_tmp_dir, bdm, runtime, mock, bridge, conn)
+    (db_tmp_dir, bdm, runtime, mock, bridge, db)
 }
 
 async fn stream_drain_ready<S: Stream + Unpin + FusedStream>(s: &mut S) -> usize {
@@ -395,7 +395,7 @@ fn success() -> Result<(), anyhow::Error> {
 #[test]
 fn cache() -> Result<(), anyhow::Error> {
     MockRuntime::try_test_with_various(|runtime| async {
-        let (_db_tmp_path, bdm, runtime, mock, bridge, sql_conn, ..) = setup(runtime);
+        let (_db_tmp_path, bdm, runtime, mock, bridge, db, ..) = setup(runtime);
         let mut events = bdm.events().fuse();
 
         let in_results = |wanted| in_results(&bdm, &bridge, wanted);
@@ -407,22 +407,16 @@ fn cache() -> Result<(), anyhow::Error> {
 
         mock.expect_download_calls(1).await;
 
-        sql_conn
-            .query_row("SELECT * FROM BridgeDescs", [], |row| {
-                let get_time =
-                    |f| -> SystemTime { row.get_unwrap::<&str, OffsetDateTime>(f).into() };
-                let bline: String = row.get_unwrap("bridge_line");
-                let fetched: SystemTime = get_time("fetched");
-                let until: SystemTime = get_time("until");
-                let contents: String = row.get_unwrap("contents");
-                let now = runtime.wallclock();
-                assert_eq!(bline, bridge.to_string());
-                assert!(fetched <= now);
-                assert!(now < until);
-                assert_eq!(contents, EXAMPLE_DESCRIPTOR);
-                Ok(())
-            })
-            .unwrap();
+        {
+            let table = db.begin_read().unwrap().open_table(BRIDGEDESCS).unwrap();
+            assert_eq!(table.len().unwrap(), 1);
+            let row = table.get(bridge.to_string().as_str()).unwrap().unwrap();
+            let (fetched, until, contents) = row.value();
+            let now = OffsetDateTime::from(runtime.wallclock()).unix_timestamp_nanos();
+            assert!(fetched <= now);
+            assert!(now < until);
+            assert_eq!(contents, EXAMPLE_DESCRIPTOR);
+        }
 
         eprintln!("----- forget the descriptor and try to reload it from the cache -----");
 
@@ -434,9 +428,18 @@ fn cache() -> Result<(), anyhow::Error> {
 
         eprintln!("----- corrupt the cache and check we re-download -----");
 
-        sql_conn
-            .execute_batch("UPDATE BridgeDescs SET contents = 'garbage'")
-            .unwrap();
+        {
+            let key = bridge.to_string();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut table = tx.open_table(BRIDGEDESCS).unwrap();
+                let (fetched, until, _) = table.get(key.as_str()).unwrap().unwrap().value();
+                table
+                    .insert(key.as_str(), (fetched, until, "garbage"))
+                    .unwrap();
+            }
+            tx.commit().unwrap();
+        }
 
         clear_and_re_request(&bdm, &mut events, &bridge).await;
         stream_drain_until(3, &mut events, || async { in_results(Some(Ok(()))) }).await;
@@ -478,7 +481,7 @@ fn cache() -> Result<(), anyhow::Error> {
 fn dormant() -> Result<(), anyhow::Error> {
     MockRuntime::try_test_with_various(|runtime| async {
         #[allow(unused_variables)] // avoids churn and makes all of these identical
-        let (db_tmp_path, bdm, runtime, mock, bridge, sql_conn, ..) = setup(runtime);
+        let (db_tmp_path, bdm, runtime, mock, bridge, db, ..) = setup(runtime);
         let mut events = bdm.events().fuse();
 
         use Dormancy::*;
@@ -509,7 +512,7 @@ fn dormant() -> Result<(), anyhow::Error> {
 fn process_doc() -> Result<(), anyhow::Error> {
     MockRuntime::try_test_with_various(|runtime| async {
         #[allow(unused_variables)] // avoids churn and makes all of these identical
-        let (db_tmp_path, bdm, runtime, mock, bridge, sql_conn, ..) = setup(runtime);
+        let (db_tmp_path, bdm, runtime, mock, bridge, db, ..) = setup(runtime);
 
         let text = EXAMPLE_DESCRIPTOR;
         let config = BridgeDescDownloadConfig::default();
