@@ -1,4 +1,11 @@
-# tor-dirmgr
+# tor-dirmgr, on redb
+
+A patched copy of The Tor Project's `tor-dirmgr` 0.49.0, from
+[arti](https://gitlab.torproject.org/tpo/core/arti/) at `1feb307b60d8`. Its one
+change is the directory cache, kept in redb where upstream uses SQLite, so a
+build links no C database. It isn't affiliated with or endorsed by The Tor
+Project. Use it through `[patch.crates-io]`; upstream's own text follows.
+Licensed as upstream is, MIT OR Apache-2.0.
 
 Code to fetch, store, and update Tor directory information.
 
